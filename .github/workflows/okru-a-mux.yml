@@ -24,9 +24,8 @@ jobs:
       - name: Instalar yt-dlp y dependencias
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg jq curl
-          sudo curl -L https://github.com -o /usr/local/bin/yt-dlp
-          sudo chmod a+rx /usr/local/bin/yt-dlp
+          sudo apt-get install -y ffmpeg jq curl python3-pip
+          python3 -m pip install -U "yt-dlp[default]"
 
       - name: Descargar video temporalmente en el runner
         run: |
