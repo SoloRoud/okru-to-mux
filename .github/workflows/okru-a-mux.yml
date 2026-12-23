@@ -3,10 +3,9 @@ name: Transferir video de OK.ru a Mux
 on:
   workflow_dispatch:
     inputs:
-      video_url:
-        description: 'URL del video de OK.ru'
+      stream_url:
+        description: 'URL directa (.m3u8 o .mp4) copiada desde el navegador'
         required: true
-        default: 'https://ok.ru'
         type: string
       playback_policy:
         description: 'Política de reproducción en Mux (public o signed)'
@@ -27,19 +26,20 @@ jobs:
           sudo apt-get install -y ffmpeg jq curl python3-pip
           python3 -m pip install -U "yt-dlp[default]"
 
-      - name: Descargar video temporalmente en el runner
+      - name: Descargar flujo de video temporalmente
         run: |
           yt-dlp \
+            --referer "https://ok.ru/" \
+            --user-agent "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" \
             --merge-output-format mp4 \
             -o "video_temporal.mp4" \
-            "${{ inputs.video_url }}"
+            "${{ inputs.stream_url }}"
 
       - name: Solicitar URL de subida directa a Mux y subir archivo
         env:
           MUX_TOKEN_ID: ${{ secrets.MUX_TOKEN_ID }}
           MUX_TOKEN_SECRET: ${{ secrets.MUX_TOKEN_SECRET }}
         run: |
-          # 1. Crear sesión de Direct Upload en Mux
           RESPONSE=$(curl -s -X POST https://mux.com \
             -H "Content-Type: application/json" \
             -u "${MUX_TOKEN_ID}:${MUX_TOKEN_SECRET}" \
@@ -61,7 +61,6 @@ jobs:
 
           echo "Subiendo archivo a Mux (Upload ID: $UPLOAD_ID)..."
 
-          # 2. Subir el archivo mediante PUT a la URL firmada
           curl -f -X PUT "$UPLOAD_URL" \
             -H "Content-Type: video/mp4" \
             --upload-file "video_temporal.mp4"
