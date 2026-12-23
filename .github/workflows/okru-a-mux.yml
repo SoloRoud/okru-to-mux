@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       stream_url:
-        description: 'URL directa (.m3u8 o .mp4) copiada desde el navegador'
+        description: 'URL directa (.m3u8 o .mp4 / vkuser.net) copiada desde la extensión'
         required: true
         type: string
       playback_policy:
@@ -29,7 +29,7 @@ jobs:
       - name: Descargar flujo de video temporalmente
         run: |
           yt-dlp \
-            --referer "https://ok.ru/" \
+            --referer "https://ok.ru" \
             --user-agent "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" \
             --merge-output-format mp4 \
             -o "video_temporal.mp4" \
@@ -40,7 +40,11 @@ jobs:
           MUX_TOKEN_ID: ${{ secrets.MUX_TOKEN_ID }}
           MUX_TOKEN_SECRET: ${{ secrets.MUX_TOKEN_SECRET }}
         run: |
-          RESPONSE=$(curl -s -X POST https://mux.com \
+          # Definir endpoint completo de Mux Direct Uploads
+          MUX_API="https://mux.com"
+
+          # 1. Crear sesión de Direct Upload en Mux
+          RESPONSE=$(curl -s -X POST "$MUX_API" \
             -H "Content-Type: application/json" \
             -u "${MUX_TOKEN_ID}:${MUX_TOKEN_SECRET}" \
             -d '{
@@ -61,6 +65,7 @@ jobs:
 
           echo "Subiendo archivo a Mux (Upload ID: $UPLOAD_ID)..."
 
+          # 2. Subir el archivo mediante PUT a la URL firmada
           curl -f -X PUT "$UPLOAD_URL" \
             -H "Content-Type: video/mp4" \
             --upload-file "video_temporal.mp4"
