@@ -23,7 +23,7 @@ jobs:
       - name: Instalar yt-dlp y dependencias
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg jq curl python3-pip
+          sudo apt-get install -y ffmpeg jq curl python3-pip aria2
           python3 -m pip install -U "yt-dlp[default]"
 
       - name: Limpiar URL y descargar flujo de video temporalmente
@@ -34,8 +34,15 @@ jobs:
           yt-dlp \
             --referer "https://ok.ru" \
             --user-agent "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" \
+            --retries infinite \
+            --fragment-retries infinite \
+            --socket-timeout 30 \
+            --http-chunk-size 5M \
+            --concurrent-fragments 4 \
+            --downloader aria2c \
+            --downloader-args "aria2c:-x 8 -s 8 -k 1M" \
             --merge-output-format mp4 \
-            -o "video_temporal.mp4" \
+            -o "video_temporal.%(ext)s" \
             "$CLEAN_URL"
 
       - name: Solicitar URL de subida directa a Mux y subir archivo
@@ -76,4 +83,4 @@ jobs:
 
       - name: Limpiar archivo temporal
         if: always()
-        run: rm -f video_temporal.mp4
+        run: rm -f video_temporal.*
