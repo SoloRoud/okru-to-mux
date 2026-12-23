@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       stream_url:
-        description: 'URL directa copiada desde la extensión (se limpia sola)'
+        description: 'URL directa copiada desde la extensión'
         required: true
         type: string
       playback_policy:
@@ -19,30 +19,30 @@ on:
 jobs:
   transfer-video:
     runs-on: ubuntu-latest
+    env:
+      RAW_URL: ${{ inputs.stream_url }}
     steps:
-      - name: Instalar yt-dlp y dependencias
+      - name: Instalar dependencias
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg jq curl python3-pip aria2
-          python3 -m pip install -U "yt-dlp[default]"
+          sudo apt-get install -y aria2 jq curl
 
-      - name: Limpiar URL y descargar flujo de video temporalmente
+      - name: Descargar video directamente con aria2c
         run: |
-          # Elimina automáticamente cualquier parámetro utm_ del enlace
-          CLEAN_URL=$(echo "${{ inputs.stream_url }}" | sed -E 's/&?utm_[^&]*//g')
+          # Limpia parámetros utm_ de forma segura usando Python
+          CLEAN_URL=$(python3 -c 'import os, urllib.parse as u; p=u.urlsplit(os.environ["RAW_URL"]); q=[x for x in u.parse_qsl(p.query) if not x[0].startswith("utm_")]; print(u.urlunsplit((p.scheme, p.netloc, p.path, u.urlencode(q, safe=";"), p.fragment)))')
 
-          yt-dlp \
-            --referer "https://ok.ru" \
-            --user-agent "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" \
-            --retries infinite \
-            --fragment-retries infinite \
-            --socket-timeout 30 \
-            --http-chunk-size 5M \
-            --concurrent-fragments 4 \
-            --downloader aria2c \
-            --downloader-args "aria2c:-x 8 -s 8 -k 1M" \
-            --merge-output-format mp4 \
-            -o "video_temporal.%(ext)s" \
+          aria2c \
+            --header="Referer: https://ok.ru" \
+            --user-agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" \
+            -x 16 \
+            -s 16 \
+            -k 1M \
+            --max-tries=0 \
+            --retry-wait=3 \
+            --timeout=30 \
+            --connect-timeout=15 \
+            -o "video_temporal.mp4" \
             "$CLEAN_URL"
 
       - name: Solicitar URL de subida directa a Mux y subir archivo
@@ -50,9 +50,8 @@ jobs:
           MUX_TOKEN_ID: ${{ secrets.MUX_TOKEN_ID }}
           MUX_TOKEN_SECRET: ${{ secrets.MUX_TOKEN_SECRET }}
         run: |
-          MUX_ENDPOINT=$(printf "https://%s.%s/video/v1/uploads" "api" "mux.com")
+          MUX_ENDPOINT="https://mux.com"
 
-          # 1. Crear sesión de Direct Upload en Mux
           RESPONSE=$(curl -s -X POST "$MUX_ENDPOINT" \
             -H "Content-Type: application/json" \
             -u "${MUX_TOKEN_ID}:${MUX_TOKEN_SECRET}" \
@@ -74,7 +73,6 @@ jobs:
 
           echo "Subiendo archivo a Mux (Upload ID: $UPLOAD_ID)..."
 
-          # 2. Subir el archivo mediante PUT a la URL firmada
           curl -f -X PUT "$UPLOAD_URL" \
             -H "Content-Type: video/mp4" \
             --upload-file "video_temporal.mp4"
@@ -83,4 +81,4 @@ jobs:
 
       - name: Limpiar archivo temporal
         if: always()
-        run: rm -f video_temporal.*
+        run: rm -f video_temporal.mp4
