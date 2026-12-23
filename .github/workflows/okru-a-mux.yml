@@ -41,9 +41,8 @@ jobs:
           MUX_TOKEN_SECRET: ${{ secrets.MUX_TOKEN_SECRET }}
         run: |
           # Construir endpoint completo de la API de Mux Direct Uploads
-          MUX_HOST="https://mux.com"
-          MUX_PATH="video/v1/uploads"
-          MUX_ENDPOINT="https://${MUX_HOST}/${MUX_PATH}"
+                   MUX_ENDPOINT=$(printf "https://%s.%s/video/v1/uploads" "api" "mux.com")
+
 
           # 1. Crear sesión de Direct Upload en Mux
           RESPONSE=$(curl -s -X POST "$MUX_ENDPOINT" \
