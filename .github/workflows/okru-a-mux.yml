@@ -1,17 +1,18 @@
+
 name: Transferir video de OK.ru a Mux
 
 on:
   workflow_dispatch:
     inputs:
       stream_url:
-        description: 'URL directa (.m3u8 o .mp4 / vkuser.net) copiada desde la extensión'
-        description: 'URL directa copiada desde la extensión (se limpia sola)'
+        description: 'URL del vídeo copiada desde la extensión'
         required: true
         type: string
+
       playback_policy:
-        description: 'Política de reproducción en Mux (public o signed)'
+        description: 'Política de reproducción en Mux'
         required: true
-        default: 'public'
+        default: public
         type: choice
         options:
           - public
@@ -20,65 +21,65 @@ on:
 jobs:
   transfer-video:
     runs-on: ubuntu-latest
+
     steps:
       - name: Instalar yt-dlp y dependencias
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg jq curl python3-pip
-          python3 -m pip install -U "yt-dlp[default]"
+          sudo apt-get install -y ffmpeg jq curl
+          python3 -m pip install -U "yt-dlp[default]" --break-system-packages
 
-      - name: Descargar flujo de video temporalmente
-      - name: Limpiar URL y descargar flujo de video temporalmente
+      - name: Limpiar URL y descargar vídeo
+        env:
+          STREAM_URL: ${{ inputs.stream_url }}
         run: |
-          # Elimina automáticamente cualquier parámetro utm_ del enlace
-          CLEAN_URL=$(echo "${{ inputs.stream_url }}" | sed -E 's/&?utm_[^&]*//g')
+          CLEAN_URL=$(printf '%s' "$STREAM_URL" | sed -E 's/([?&])utm_[^&]*&?/\1/g; s/[?&]$//')
 
           yt-dlp \
-            --referer "https://ok.ru" \
-            --user-agent "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" \
+            --referer "https://ok.ru/" \
             --merge-output-format mp4 \
             -o "video_temporal.mp4" \
-            "${{ inputs.stream_url }}"
             "$CLEAN_URL"
 
-      - name: Solicitar URL de subida directa a Mux y subir archivo
+      - name: Solicitar URL de subida y subir a Mux
         env:
           MUX_TOKEN_ID: ${{ secrets.MUX_TOKEN_ID }}
           MUX_TOKEN_SECRET: ${{ secrets.MUX_TOKEN_SECRET }}
+          PLAYBACK_POLICY: ${{ inputs.playback_policy }}
         run: |
-          # Construir endpoint completo de la API de Mux Direct Uploads
-                   MUX_ENDPOINT=$(printf "https://%s.%s/video/v1/uploads" "api" "mux.com")
+          set -euo pipefail
 
-          MUX_ENDPOINT=$(printf "https://%s.%s/video/v1/uploads" "api" "mux.com")
+          MUX_ENDPOINT="https://api.mux.com/video/v1/uploads"
 
-          # 1. Crear sesión de Direct Upload en Mux
-          RESPONSE=$(curl -s -X POST "$MUX_ENDPOINT" \
+          RESPONSE=$(curl -fsS -X POST "$MUX_ENDPOINT" \
             -H "Content-Type: application/json" \
             -u "${MUX_TOKEN_ID}:${MUX_TOKEN_SECRET}" \
-            -d '{
-              "new_asset_settings": {
-                "playback_policies": ["${{ inputs.playback_policy }}"],
-                "video_quality": "basic"
-              },
-              "cors_origin": "*"
-            }')
+            -d "$(jq -n \
+              --arg policy "$PLAYBACK_POLICY" \
+              '{
+                new_asset_settings: {
+                  playback_policies: [$policy],
+                  video_quality: "basic"
+                },
+                cors_origin: "*"
+              }')")
 
           UPLOAD_URL=$(echo "$RESPONSE" | jq -r '.data.url')
           UPLOAD_ID=$(echo "$RESPONSE" | jq -r '.data.id')
 
-          if [ "$UPLOAD_URL" == "null" ] || [ -z "$UPLOAD_URL" ]; then
-            echo "Error al obtener la URL de Mux: $RESPONSE"
+          if [ "$UPLOAD_URL" = "null" ] || [ -z "$UPLOAD_URL" ]; then
+            echo "Error al obtener la URL de Mux"
+            echo "$RESPONSE"
             exit 1
           fi
 
-          echo "Subiendo archivo a Mux (Upload ID: $UPLOAD_ID)..."
+          echo "Subiendo vídeo a Mux. Upload ID: $UPLOAD_ID"
 
-          # 2. Subir el archivo mediante PUT a la URL firmada
           curl -f -X PUT "$UPLOAD_URL" \
             -H "Content-Type: video/mp4" \
             --upload-file "video_temporal.mp4"
 
-          echo "¡Subida completada! El video aparecerá en tu panel de Mux en unos momentos."
+          echo "Subida completada."
 
       - name: Limpiar archivo temporal
         if: always()
