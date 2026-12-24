@@ -4,7 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       stream_url:
-        description: 'URL directa copiada desde la extensión'
+        description: 'URL directa (.m3u8 o .mp4 / vkuser.net) copiada desde la extensión'
+        description: 'URL directa copiada desde la extensión (se limpia sola)'
         required: true
         type: string
       playback_policy:
@@ -19,30 +20,25 @@ on:
 jobs:
   transfer-video:
     runs-on: ubuntu-latest
-    env:
-      RAW_URL: ${{ inputs.stream_url }}
     steps:
-      - name: Instalar dependencias
+      - name: Instalar yt-dlp y dependencias
         run: |
           sudo apt-get update
-          sudo apt-get install -y aria2 jq curl
+          sudo apt-get install -y ffmpeg jq curl python3-pip
+          python3 -m pip install -U "yt-dlp[default]"
 
-      - name: Descargar video directamente con aria2c
+      - name: Descargar flujo de video temporalmente
+      - name: Limpiar URL y descargar flujo de video temporalmente
         run: |
-          # Limpia parámetros utm_ de forma segura usando Python
-          CLEAN_URL=$(python3 -c 'import os, urllib.parse as u; p=u.urlsplit(os.environ["RAW_URL"]); q=[x for x in u.parse_qsl(p.query) if not x[0].startswith("utm_")]; print(u.urlunsplit((p.scheme, p.netloc, p.path, u.urlencode(q, safe=";"), p.fragment)))')
+          # Elimina automáticamente cualquier parámetro utm_ del enlace
+          CLEAN_URL=$(echo "${{ inputs.stream_url }}" | sed -E 's/&?utm_[^&]*//g')
 
-          aria2c \
-            --header="Referer: https://ok.ru" \
-            --user-agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" \
-            -x 16 \
-            -s 16 \
-            -k 1M \
-            --max-tries=0 \
-            --retry-wait=3 \
-            --timeout=30 \
-            --connect-timeout=15 \
+          yt-dlp \
+            --referer "https://ok.ru" \
+            --user-agent "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" \
+            --merge-output-format mp4 \
             -o "video_temporal.mp4" \
+            "${{ inputs.stream_url }}"
             "$CLEAN_URL"
 
       - name: Solicitar URL de subida directa a Mux y subir archivo
@@ -50,8 +46,12 @@ jobs:
           MUX_TOKEN_ID: ${{ secrets.MUX_TOKEN_ID }}
           MUX_TOKEN_SECRET: ${{ secrets.MUX_TOKEN_SECRET }}
         run: |
-          MUX_ENDPOINT="https://mux.com"
+          # Construir endpoint completo de la API de Mux Direct Uploads
+                   MUX_ENDPOINT=$(printf "https://%s.%s/video/v1/uploads" "api" "mux.com")
 
+          MUX_ENDPOINT=$(printf "https://%s.%s/video/v1/uploads" "api" "mux.com")
+
+          # 1. Crear sesión de Direct Upload en Mux
           RESPONSE=$(curl -s -X POST "$MUX_ENDPOINT" \
             -H "Content-Type: application/json" \
             -u "${MUX_TOKEN_ID}:${MUX_TOKEN_SECRET}" \
@@ -73,6 +73,7 @@ jobs:
 
           echo "Subiendo archivo a Mux (Upload ID: $UPLOAD_ID)..."
 
+          # 2. Subir el archivo mediante PUT a la URL firmada
           curl -f -X PUT "$UPLOAD_URL" \
             -H "Content-Type: video/mp4" \
             --upload-file "video_temporal.mp4"
